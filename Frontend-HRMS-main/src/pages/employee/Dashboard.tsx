@@ -190,12 +190,20 @@ export default function Dashboard() {
     return () => clearInterval(timer)
   }, [])
 
-  const fetchTodayStatus = async () => {
+  const fetchTodayStatus = async (retryOnFail = true) => {
     try {
       setLoading(true)
       const res = await attendanceApi.getTodayStatus()
-      setTodayStatus(res.data.data)
+      if (res.data?.data) {
+        setTodayStatus(res.data.data)
+      }
     } catch {
+      if (retryOnFail) {
+        setTimeout(() => {
+          void fetchTodayStatus(false)
+        }, 1500)
+        return
+      }
       console.error('Could not load today shift details.')
     } finally {
       setLoading(false)
@@ -489,7 +497,8 @@ export default function Dashboard() {
           // isFirstTime captures the state BEFORE the API call
           alert('✅ Live selfie captured! Clock-in confirmed successfully.')
         } catch (err: any) {
-          setFaceError(err.response?.data?.message || 'Face verification failed. Please try again.')
+          await fetchTodayStatus(false)
+          setFaceError(err.response?.data?.message || err.message || 'Face verification failed. Please try again.')
           setFaceScanning(false)
           setCapturedImage(null)
           setFaceProgress(0)
@@ -518,7 +527,8 @@ export default function Dashboard() {
       triggerHrNotification(`Employee ${fullName} clocked in (${todayStatus?.attendanceType === 'BOTH' ? 'Face + QR' : 'QR'} Verification).`)
       alert(todayStatus?.attendanceType === 'BOTH' ? 'Clock-in verified via Face and QR Code scan!' : 'Clock-in verified via QR Code scan!')
     } catch (err: any) {
-      alert(err.response?.data?.message || 'QR verification failed.')
+      await fetchTodayStatus(false)
+      alert(err.response?.data?.message || err.message || 'QR verification failed.')
     }
   }
 
@@ -587,10 +597,14 @@ export default function Dashboard() {
       try {
         const deviceInfo = await captureDeviceAndLocation()
         const res = await attendanceApi.clockIn({ deviceInfo })
-        setTodayStatus(res.data.data)
-        triggerHrNotification(`Employee ${fullName} clocked in.`)
+        const data = res.data.data
+        setTodayStatus(data)
+        if (!(data as any)?.alreadyClockedIn) {
+          triggerHrNotification(`Employee ${fullName} clocked in.`)
+        }
       } catch (err: any) {
-        alert(err.response?.data?.message || 'Failed to clock in.')
+        await fetchTodayStatus(false)
+        alert(err.response?.data?.message || err.message || 'Failed to clock in. Please try again.')
       } finally {
         setClocking(false)
       }
@@ -873,8 +887,8 @@ export default function Dashboard() {
               </div>
               
               {!isClockedIn ? (
-                <button className="btn-clock-in" onClick={handleClockIn} disabled={clocking}>
-                  {clocking ? 'CLOCKING...' : 'CLOCK IN'}
+                <button className="btn-clock-in" onClick={handleClockIn} disabled={clocking || loading}>
+                  {clocking ? 'CLOCKING...' : loading ? 'LOADING...' : 'CLOCK IN'}
                 </button>
               ) : !isClockedOut ? (
                 <button className="btn-clock-out" onClick={handleClockOut} disabled={clocking}>

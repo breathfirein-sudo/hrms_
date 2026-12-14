@@ -202,9 +202,11 @@ export const attendanceController = {
 
     try {
       // Find the employee profile associated with the user
-      const employee = await prisma.employee.findUnique({
-        where: { userId },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { userId },
+        })
+      )
       if (!employee) {
         return sendError(res, 'Employee profile not found.', 404)
       }
@@ -226,10 +228,12 @@ export const attendanceController = {
 
       // Auto-register face baseline if missing without error
       if (actualPhoto && !employee.faceBaseline) {
-        await prisma.employee.update({
-          where: { id: employee.id },
-          data: { faceBaseline: actualPhoto },
-        })
+        await withDbRetry(() =>
+          prisma.employee.update({
+            where: { id: employee.id },
+            data: { faceBaseline: actualPhoto },
+          })
+        )
       }
 
       // 2. QR Attendance Check (only if QR mode and no selfie photo was uploaded)
@@ -251,53 +255,66 @@ export const attendanceController = {
       const todayStr = new Date().toISOString().split('T')[0]
       const todayDate = new Date(todayStr)
 
-      const existingRecord = await prisma.attendance.findUnique({
-        where: {
-          tenantId_employeeId_date: {
-            tenantId,
-            employeeId: employee.id,
-            date: todayDate,
+      const existingRecord = await withDbRetry(() =>
+        prisma.attendance.findUnique({
+          where: {
+            tenantId_employeeId_date: {
+              tenantId,
+              employeeId: employee.id,
+              date: todayDate,
+            },
           },
-        },
-      })
+        })
+      )
 
       if (existingRecord?.clockIn) {
-        return sendError(res, 'You have already clocked in for today.', 400)
+        // Idempotent response: return existing record without overwriting clockIn so UI syncs cleanly
+        return sendSuccess(res, {
+          ...existingRecord,
+          attendanceType: employee.attendanceType,
+          hasFaceBaseline: !!employee.faceBaseline,
+          employeeCode: employee.employeeCode,
+          alreadyClockedIn: true,
+        }, 'You are already clocked in for today.')
       }
 
       const now = new Date()
-      const attendance = await prisma.attendance.upsert({
-        where: {
-          tenantId_employeeId_date: {
+      const attendance = await withDbRetry(() =>
+        prisma.attendance.upsert({
+          where: {
+            tenantId_employeeId_date: {
+              tenantId,
+              employeeId: employee.id,
+              date: todayDate,
+            },
+          },
+          update: {
+            clockIn: now,
+            status: AttendanceStatus.PRESENT,
+            loginMethod: loginMethodMeta,
+            ...(actualPhoto ? { clockInPhoto: actualPhoto } : {}),
+          },
+          create: {
             tenantId,
             employeeId: employee.id,
             date: todayDate,
+            clockIn: now,
+            status: AttendanceStatus.PRESENT,
+            loginMethod: loginMethodMeta,
+            ...(actualPhoto ? { clockInPhoto: actualPhoto } : {}),
           },
-        },
-        update: {
-          clockIn: now,
-          status: AttendanceStatus.PRESENT,
-          loginMethod: loginMethodMeta,
-          ...(actualPhoto ? { clockInPhoto: actualPhoto } : {}),
-        },
-        create: {
-          tenantId,
-          employeeId: employee.id,
-          date: todayDate,
-          clockIn: now,
-          status: AttendanceStatus.PRESENT,
-          loginMethod: loginMethodMeta,
-          ...(actualPhoto ? { clockInPhoto: actualPhoto } : {}),
-        },
-      })
+        })
+      )
 
-      // Sync clock-in to Google Sheet
-      await syncAttendanceToGoogleSheet(attendance.id).catch((err) => {
+      // Sync clock-in to Google Sheet in background so external API latency never times out clock-in
+      void syncAttendanceToGoogleSheet(attendance.id).catch((err) => {
         console.error(`[GOOGLE_SHEETS_SYNC_ERROR] ${err.message}`)
       })
 
       // Re-fetch updated employee to get current faceBaseline state
-      const updatedEmployee = await prisma.employee.findUnique({ where: { id: employee.id } })
+      const updatedEmployee = await withDbRetry(() =>
+        prisma.employee.findUnique({ where: { id: employee.id } })
+      )
 
       return sendSuccess(res, {
         ...attendance,
@@ -320,9 +337,11 @@ export const attendanceController = {
 
     try {
       // Find the employee profile associated with the user
-      const employee = await prisma.employee.findUnique({
-        where: { userId },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { userId },
+        })
+      )
       if (!employee) {
         return sendError(res, 'Employee profile not found.', 404)
       }
@@ -330,15 +349,17 @@ export const attendanceController = {
       const todayStr = new Date().toISOString().split('T')[0]
       const todayDate = new Date(todayStr)
 
-      const existingRecord = await prisma.attendance.findUnique({
-        where: {
-          tenantId_employeeId_date: {
-            tenantId,
-            employeeId: employee.id,
-            date: todayDate,
+      const existingRecord = await withDbRetry(() =>
+        prisma.attendance.findUnique({
+          where: {
+            tenantId_employeeId_date: {
+              tenantId,
+              employeeId: employee.id,
+              date: todayDate,
+            },
           },
-        },
-      })
+        })
+      )
 
       if (!existingRecord?.clockIn) {
         return sendError(res, 'No clock-in record found for today. Please clock in first.', 400)
@@ -352,18 +373,20 @@ export const attendanceController = {
       const diffMs = now.getTime() - new Date(existingRecord.clockIn).getTime()
       const diffHrs = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100
 
-      const attendance = await prisma.attendance.update({
-        where: {
-          id: existingRecord.id,
-        },
-        data: {
-          clockOut: now,
-          totalHours: diffHrs,
-        },
-      })
+      const attendance = await withDbRetry(() =>
+        prisma.attendance.update({
+          where: {
+            id: existingRecord.id,
+          },
+          data: {
+            clockOut: now,
+            totalHours: diffHrs,
+          },
+        })
+      )
 
-      // Sync clock-out to Google Sheet
-      await syncAttendanceToGoogleSheet(attendance.id).catch((err) => {
+      // Sync clock-out to Google Sheet in background
+      void syncAttendanceToGoogleSheet(attendance.id).catch((err) => {
         console.error(`[GOOGLE_SHEETS_SYNC_ERROR] ${err.message}`)
       })
 
@@ -382,9 +405,11 @@ export const attendanceController = {
     }
 
     try {
-      const employee = await prisma.employee.findUnique({
-        where: { userId },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { userId },
+        })
+      )
       if (!employee) {
         return sendError(res, 'Employee profile not found.', 404)
       }
@@ -392,15 +417,17 @@ export const attendanceController = {
       const todayStr = new Date().toISOString().split('T')[0]
       const todayDate = new Date(todayStr)
 
-      const attendance = await prisma.attendance.findUnique({
-        where: {
-          tenantId_employeeId_date: {
-            tenantId,
-            employeeId: employee.id,
-            date: todayDate,
+      const attendance = await withDbRetry(() =>
+        prisma.attendance.findUnique({
+          where: {
+            tenantId_employeeId_date: {
+              tenantId,
+              employeeId: employee.id,
+              date: todayDate,
+            },
           },
-        },
-      })
+        })
+      )
 
       return sendSuccess(res, {
         ...(attendance || {}),
