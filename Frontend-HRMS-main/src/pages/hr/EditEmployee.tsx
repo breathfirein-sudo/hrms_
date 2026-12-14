@@ -70,22 +70,25 @@ export default function EditEmployee() {
   ]
 
   useEffect(() => {
-    const loadEmployeeData = async () => {
+    const loadEmployeeData = async (attempt = 1) => {
       if (!id) return
       try {
         setLoading(true)
-        const res = await employeeApi.getById(id)
-        const emp = res.data.data
+        setError('')
 
-        // Fetch other employees to populate reporting manager select
-        try {
-          const listRes = await employeeApi.list()
-          if (listRes.data && Array.isArray(listRes.data.data)) {
-            setEmployeeList(listRes.data.data.filter((e: any) => e.id !== id))
-          }
-        } catch (listErr) {
-          console.error('Failed to load employee list for manager selection', listErr)
-        }
+        // Load manager options in parallel without blocking employee details
+        employeeApi.list()
+          .then((listRes) => {
+            if (listRes.data && Array.isArray(listRes.data.data)) {
+              setEmployeeList(listRes.data.data.filter((e: any) => e.id !== id))
+            }
+          })
+          .catch((listErr) => {
+            console.error('Failed to load employee list for manager selection', listErr)
+          })
+
+        const res = await employeeApi.getById(id, { forEdit: 'true' })
+        const emp = res.data.data
 
         const initialData = {
           employeeCode: emp.employeeCode || '',
@@ -153,7 +156,14 @@ export default function EditEmployee() {
         }
         setExistingDocs(docs)
       } catch (err: any) {
-        setError('Failed to load employee details. Please check the ID and try again.')
+        if (attempt === 1) {
+          setTimeout(() => {
+            void loadEmployeeData(2)
+          }, 1000)
+          return
+        }
+        const detail = err.response?.data?.message || err.message
+        setError(detail ? `Failed to load employee details (${detail}). Please check the ID and try again.` : 'Failed to load employee details. Please check the ID and try again.')
       } finally {
         setLoading(false)
       }

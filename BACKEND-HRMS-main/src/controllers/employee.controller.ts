@@ -1,5 +1,6 @@
 import { Response } from 'express'
 import { prisma, withDbRetry } from '../config/database'
+import { cacheGetJson, cacheSetJson, cacheDelByPrefix } from '../config/redis'
 import { AuthRequest } from '../middleware/auth.middleware'
 import { sendError, sendSuccess } from '../utils/response.utils'
 import { hashPassword } from '../utils/password.utils'
@@ -12,6 +13,7 @@ const employeeListCache = new Map<string, { data: any[]; expiresAt: number }>()
 export const invalidateEmployeeListCache = (tenantId?: string) => {
   if (!tenantId) {
     employeeListCache.clear()
+    void cacheDelByPrefix('emp:list:')
     return
   }
   for (const key of employeeListCache.keys()) {
@@ -19,6 +21,7 @@ export const invalidateEmployeeListCache = (tenantId?: string) => {
       employeeListCache.delete(key)
     }
   }
+  void cacheDelByPrefix(`emp:list:${tenantId}:`)
 }
 
 export const employeeController = {
@@ -442,6 +445,11 @@ export const employeeController = {
         if (cached && cached.expiresAt > Date.now()) {
           return sendSuccess(res, cached.data)
         }
+        const redisCached = await cacheGetJson<any[]>(`emp:list:${cacheKey}`)
+        if (redisCached) {
+          employeeListCache.set(cacheKey, { data: redisCached, expiresAt: Date.now() + EMPLOYEE_LIST_CACHE_TTL_MS })
+          return sendSuccess(res, redisCached)
+        }
       }
 
       const whereClause: any = { tenantId }
@@ -531,6 +539,7 @@ export const employeeController = {
         if (employeeListCache.size > 100) employeeListCache.clear()
         const cacheKey = `${tenantId}:${JSON.stringify(req.query || {})}`
         employeeListCache.set(cacheKey, { data: employees, expiresAt: Date.now() + EMPLOYEE_LIST_CACHE_TTL_MS })
+        void cacheSetJson(`emp:list:${cacheKey}`, employees, Math.ceil(EMPLOYEE_LIST_CACHE_TTL_MS / 1000))
       }
 
       return sendSuccess(res, employees)
@@ -835,39 +844,78 @@ export const employeeController = {
 
     try {
       if (req.query.idCard === 'true') {
-        const cardEmp = await prisma.employee.findUnique({
-          where: { id },
-          select: {
-            id: true,
-            tenantId: true,
-            employeeCode: true,
-            firstName: true,
-            lastName: true,
-            phone: true,
-            bloodGroup: true,
-            photo: true,
-            signature: true,
-            designation: { select: { title: true } },
-          },
-        })
+        const cardEmp = await withDbRetry(() =>
+          prisma.employee.findUnique({
+            where: { id },
+            select: {
+              id: true,
+              tenantId: true,
+              employeeCode: true,
+              firstName: true,
+              lastName: true,
+              phone: true,
+              bloodGroup: true,
+              photo: true,
+              signature: true,
+              designation: { select: { title: true } },
+            },
+          })
+        )
         if (!cardEmp || cardEmp.tenantId !== tenantId) {
           return sendError(res, 'Employee not found', 404)
         }
         return sendSuccess(res, cardEmp)
       }
 
-      const employee = await prisma.employee.findUnique({
-        where: { id },
-        include: {
-          department: true,
-          designation: true,
-          manager: { select: { id: true, firstName: true, lastName: true } },
-          payrollDetails: true,
-          addressInfo: true,
-          emergencyContact: true,
-          onboardingDocs: true,
-        }
-      })
+      const employee = await withDbRetry(() =>
+        req.query.forEdit === 'true'
+          ? prisma.employee.findUnique({
+              where: { id },
+              select: {
+                id: true,
+                tenantId: true,
+                employeeCode: true,
+                firstName: true,
+                lastName: true,
+                gender: true,
+                dateOfBirth: true,
+                phone: true,
+                personalEmail: true,
+                email: true,
+                maritalStatus: true,
+                employmentType: true,
+                status: true,
+                branchId: true,
+                shift: true,
+                managerId: true,
+                joiningDate: true,
+                salaryGross: true,
+                attendanceType: true,
+                geoFencing: true,
+                twoFactor: true,
+                experienceLevel: true,
+                department: true,
+                designation: true,
+                manager: { select: { id: true, firstName: true, lastName: true } },
+                payrollDetails: true,
+                addressInfo: true,
+                emergencyContact: true,
+                onboardingDocs: true,
+              },
+            })
+          : prisma.employee.findUnique({
+              where: { id },
+              include: {
+                department: true,
+                designation: true,
+                manager: { select: { id: true, firstName: true, lastName: true } },
+                payrollDetails: true,
+                addressInfo: true,
+                emergencyContact: true,
+                onboardingDocs: true,
+              },
+            })
+      )
 
       if (!employee || employee.tenantId !== tenantId) {
         return sendError(res, 'Employee not found', 404)
@@ -888,9 +936,11 @@ export const employeeController = {
     }
 
     try {
-      const employee = await prisma.employee.findUnique({
-        where: { id },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { id },
+        })
+      )
 
       if (!employee || employee.tenantId !== tenantId) {
         return sendError(res, 'Employee not found', 404)
@@ -1146,9 +1196,11 @@ export const employeeController = {
     if (!id) return sendError(res, 'Employee ID is required', 400)
 
     try {
-      const employee = await prisma.employee.findUnique({
-        where: { id },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { id },
+        })
+      )
       
       if (!employee || employee.tenantId !== tenantId) {
         return sendError(res, 'Employee not found', 404)
@@ -1205,9 +1257,11 @@ export const employeeController = {
     }
 
     try {
-      const employee = await prisma.employee.findUnique({
-        where: { id },
-      })
+      const employee = await withDbRetry(() =>
+        prisma.employee.findUnique({
+          where: { id },
+        })
+      )
 
       if (!employee || employee.tenantId !== tenantId) {
         return sendError(res, 'Employee not found', 404)

@@ -52,7 +52,7 @@ export const employeeApi = {
   updateProfile: (data: any) => api.put<{ success: boolean; data: any; message: string }>('/employees/me/profile', data),
   updateSignature: (signature: string) => api.put<{ success: boolean; data: { signature: string; signatureUploadCount?: number } }>('/employees/me/signature', { signature }),
   updatePhoto: (photo: string) => api.put<{ success: boolean; data: { photo: string; photoUploadCount?: number } }>('/employees/me/photo', { photo }),
-  getById: (id: string, params?: { idCard?: string }) =>
+  getById: (id: string, params?: { idCard?: string; forEdit?: string }) =>
     api.get<{ success: boolean; data: any }>(`/employees/${id}`, { params }),
   update: (id: string, formData: FormData) => api.put<{ success: boolean; data: any }>(`/employees/${id}`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' }

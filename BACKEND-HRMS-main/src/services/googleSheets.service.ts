@@ -49,7 +49,15 @@ async function fetchWithRetry(url: string, options: any, retries = 3, backoffMs 
  * Header Columns:
  * Code | Employee Name | Shift Date | Clock In | Clock Out | Total Hours | Active Hours | Idle Time | Status | Continue | Actions
  */
+// Attendance Google Sheet sync safely unlinked without affecting attendance DB records or workflows
+const ATTENDANCE_GOOGLE_SHEET_SYNC_ENABLED = false
+
 export async function syncAttendanceToGoogleSheet(attendanceId: string): Promise<boolean> {
+  if (!ATTENDANCE_GOOGLE_SHEET_SYNC_ENABLED) {
+    void attendanceId
+    return false
+  }
+
   try {
     const record = await prisma.attendance.findUnique({
       where: { id: attendanceId },
@@ -261,6 +269,11 @@ export async function syncAttendanceToGoogleSheet(attendanceId: string): Promise
  * ensuring zero data loss.
  */
 export async function syncAllAttendanceToGoogleSheet(tenantId?: string): Promise<{ total: number; synced: number }> {
+  if (!ATTENDANCE_GOOGLE_SHEET_SYNC_ENABLED) {
+    void tenantId
+    return { total: 0, synced: 0 }
+  }
+
   try {
     const webhookUrl = process.env.GOOGLE_SHEET_WEBHOOK_URL
     const spreadsheetId = process.env.GOOGLE_SHEET_ID
