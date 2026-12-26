@@ -112,7 +112,8 @@ export const dailySalaryService = {
 
     const holidayMap = new Map<string, { isHoliday: boolean; isWorkingDay: boolean }>()
     for (const h of holidays) {
-      const isWorkingOverride = String(h.type) === 'WORKING_OVERRIDE'
+      const typeStr = String(h.type)
+      const isWorkingOverride = typeStr === 'WORKING_OVERRIDE' || typeStr === 'SPECIAL_WORKING'
       holidayMap.set(h.date.toISOString().slice(0, 10), {
         isHoliday: !isWorkingOverride,
         isWorkingDay: isWorkingOverride,
@@ -288,15 +289,36 @@ export const dailySalaryService = {
       })
     )
 
-    // Auto-calculate on first view if no entries exist yet for this month
-    if (entries.length === 0 && employees.length > 0) {
-      await this.calculateForMonth(tenantId, month, year)
-      entries = await withDbRetry(() =>
-        prisma.dailySalaryEntry.findMany({
-          where: { tenantId, month, year },
-          orderBy: { date: 'asc' },
-        })
-      )
+    // Auto-calculate if no entries exist yet OR if previous completed days (up to yesterday IST) are missing
+    if (employees.length > 0) {
+      const todayIst = getIstTodayString()
+      const yesterdayIst = new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', {
+        timeZone: 'Asia/Kolkata',
+      })
+      const targetMonthPrefix = `${year}-${String(month).padStart(2, '0')}-`
+      const expectedLatestStr =
+        yesterdayIst.startsWith(targetMonthPrefix)
+          ? yesterdayIst
+          : todayIst > `${targetMonthPrefix}${String(daysInMonth).padStart(2, '0')}`
+          ? `${targetMonthPrefix}${String(daysInMonth).padStart(2, '0')}`
+          : ''
+
+      const latestEntryDateStr =
+        entries.length > 0 ? entries[entries.length - 1].date.toISOString().slice(0, 10) : ''
+
+      if (entries.length === 0 || (expectedLatestStr && latestEntryDateStr < expectedLatestStr)) {
+        const capDateStr =
+          todayIst.startsWith(targetMonthPrefix) && expectedLatestStr
+            ? expectedLatestStr
+            : undefined
+        await this.calculateForMonth(tenantId, month, year, capDateStr)
+        entries = await withDbRetry(() =>
+          prisma.dailySalaryEntry.findMany({
+            where: { tenantId, month, year },
+            orderBy: { date: 'asc' },
+          })
+        )
+      }
     }
 
     const byEmp = new Map<string, typeof entries>()

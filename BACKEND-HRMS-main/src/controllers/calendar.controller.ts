@@ -3,6 +3,7 @@ import { CalendarHolidayType } from '@prisma/client'
 import { prisma } from '../config/database'
 import { AuthRequest } from '../middleware/auth.middleware'
 import { sendError, sendSuccess } from '../utils/response.utils'
+import { dailySalaryService } from '../services/dailySalary.service'
 
 export type DayScheduleStatus =
   | 'WORKING_DAY'
@@ -346,6 +347,11 @@ export const calendarController = {
       })
 
       invalidateCalendarCache(tenantId)
+      const holidayMonth = saved.date.getUTCMonth() + 1
+      const holidayYear = saved.date.getUTCFullYear()
+      void dailySalaryService.calculateForMonth(tenantId, holidayMonth, holidayYear).catch((err) => {
+        console.error('[CALENDAR_DAILY_SALARY_RECALC_ERROR]', err?.message || err)
+      })
       return sendSuccess(
         res,
         {
@@ -379,6 +385,11 @@ export const calendarController = {
 
       await prisma.calendarHoliday.delete({ where: { id } })
       invalidateCalendarCache(tenantId)
+      const holidayMonth = existing.date.getUTCMonth() + 1
+      const holidayYear = existing.date.getUTCFullYear()
+      void dailySalaryService.calculateForMonth(tenantId, holidayMonth, holidayYear).catch((err) => {
+        console.error('[CALENDAR_DAILY_SALARY_RECALC_ERROR]', err?.message || err)
+      })
       return sendSuccess(res, null, 'Calendar entry removed successfully')
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to remove holiday', 500)

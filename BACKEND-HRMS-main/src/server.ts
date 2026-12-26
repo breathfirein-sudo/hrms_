@@ -15,7 +15,7 @@ import { redis } from './config/redis'
 import { authService } from './services/auth.service'
 import { setSocketServer } from './config/socket'
 import { runAttendanceJob } from './jobs/attendance.job'
-import { runDailySalary7PmJob } from './jobs/dailySalary.job'
+import { runDailySalary7PmJob, catchUpMissedDailySalary } from './jobs/dailySalary.job'
 import { syncAllAttendanceToGoogleSheet } from './services/googleSheets.service'
 
 // Safety handlers for uncaught exceptions and unhandled promise rejections
@@ -71,6 +71,9 @@ const bootstrap = async () => {
     }, 5 * 60 * 1000)
 
     // Nightly 7:00 PM IST Daily Salary calculation check (runs every 5 minutes, triggers once at >= 19:00 IST)
+    setTimeout(() => {
+      catchUpMissedDailySalary().catch((err) => console.error('[DAILY_SALARY_CATCHUP] Startup check failed:', err))
+    }, 25 * 1000)
     setInterval(() => {
       runDailySalary7PmJob().catch((err) => console.error('[DAILY_SALARY_7PM] Scheduled check failed:', err))
     }, 5 * 60 * 1000)
